@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>Digital Bouquet</title>
+  <script src="https://telegram.org"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #050505;
+      color: #f0f0f0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      touch-action: none;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    #stage {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    #frame {
+      max-width: 100%;
+      max-height: 100%;
+      width: auto;
+      height: 100%;
+      object-fit: contain;
+      transform-origin: center center;
+      will-change: transform;
+      pointer-events: none;
+    }
+    .hud {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: max(16px, env(safe-area-inset-bottom));
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      pointer-events: none;
+    }
+    .hint {
+      font-size: 11px;
+      color: rgba(255, 255, 255, 0.62);
+      letter-spacing: 0.04em;
+    }
+    .controls {
+      display: flex;
+      gap: 8px;
+      pointer-events: auto;
+    }
+    button {
+      background: rgba(255, 255, 255, 0.08);
+      color: #fff;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      border-radius: 999px;
+      padding: 8px 14px;
+      font: inherit;
+      font-size: 12px;
+      backdrop-filter: blur(8px);
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <img id="frame" src="views/v_00.png" alt="Digital Bouquet" />
+  </div>
+  <div class="hud">
+    <div class="hint" id="status">загрузка ракурсов…</div>
+    <div class="controls">
+      <button id="spinBtn">Пауза</button>
+      <button id="zoomBtn">Приблизить слова</button>
+    </div>
+  </div>
+
+  <script>
+    const TOTAL = 36;
+    const tg = window.Telegram && window.Telegram.WebApp;
+    if (tg) {
+      tg.ready();
+      tg.expand();
+      if (tg.setHeaderColor) tg.setHeaderColor("#050505");
+      if (tg.setBackgroundColor) tg.setBackgroundColor("#050505");
+    }
+
+    const img = document.getElementById("frame");
+    const statusEl = document.getElementById("status");
+    const spinBtn = document.getElementById("spinBtn");
+    const zoomBtn = document.getElementById("zoomBtn");
+
+    const frames = [];
+    let loaded = 0;
+    for (let i = 0; i < TOTAL; i++) {
+      const pic = new Image();
+      pic.src = `views/v_${String(i).padStart(2, "0")}.png`;
+      pic.onload = () => {
+        loaded++;
+        statusEl.textContent = loaded < TOTAL
+          ? `загрузка ${loaded}/${TOTAL}`
+          : "веди пальцем, чтобы крутить";
+      };
+      frames.push(pic);
+    }
+
+    let angle = 0;
+    let autoSpin = true;
+    let zoom = 1;
+    let panX = 0;
+    let panY = 0;
+
+    function updateTransform() {
+      img.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
+    }
+
+    function showAngle(a) {
+      const idx = ((Math.round(a) % TOTAL) + TOTAL) % TOTAL;
+      if (frames[idx] && frames[idx].complete) {
+        img.src = frames[idx].src;
+      }
+    }
+
+    let lastTick = 0;
+    function loop(ts) {
+      if (autoSpin && ts - lastTick > 110) {
+        angle = (angle + 1) % TOTAL;
+        showAngle(angle);
+        lastTick = ts;
+      }
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+
+    spinBtn.addEventListener("click", () => {
+      autoSpin = !autoSpin;
+      spinBtn.textContent = autoSpin ? "Пауза" : "Крутить";
+    });
+
+    zoomBtn.addEventListener("click", () => {
+      if (zoom < 1.5) {
+        zoom = 2.6;
+        panY = 40;
+        autoSpin = false;
+        spinBtn.textContent = "Крутить";
+        zoomBtn.textContent = "Отдалить";
+      } else {
+        zoom = 1;
+        panX = 0;
+        panY = 0;
+        zoomBtn.textContent = "Приблизить слова";
+      }
+      updateTransform();
+    });
+
+    const pointers = new Map();
+    let prevDist = 0;
+    let lastX = 0;
+    let lastY = 0;
+
+    window.addEventListener("pointerdown", (e) => {
+      if (e.target.tagName === "BUTTON") return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      lastX = e.clientX;
+      lastY = e.clientY;
+      autoSpin = false;
+      spinBtn.textContent = "Крутить";
+    });
+
+    window.addEventListener("pointermove", (e) => {
+      if (!pointers.has(e.pointerId)) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        if (prevDist > 0) {
+          zoom = Math.min(4, Math.max(1, zoom * (dist / prevDist)));
+          if (zoom === 1) { panX = 0; panY = 0; }
+          updateTransform();
+        }
+        prevDist = dist;
+        return;
+      }
+
+      const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
+      lastX = e.clientX;
+      lastY = e.clientY;
+
+      if (zoom > 1.05) {
+        panX += dx;
+        panY += dy;
+        updateTransform();
+      } else {
+        angle -= dx * 0.14;
+        showAngle(angle);
+      }
+    });
+
+    function endPointer(e) {
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) prevDist = 0;
+    }
+    window.addEventListener("pointerup", endPointer);
+    window.addEventListener("pointercancel", endPointer);
+  </script>
+</body>
+</html>
